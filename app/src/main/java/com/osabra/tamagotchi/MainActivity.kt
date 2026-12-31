@@ -50,19 +50,37 @@ private data class PetState(
     val health: Int = 100, val coins: Int = 20, val xp: Int = 0, val level: Int = 1, val food: Int = 2, val toys: Int = 0, val medicine: Int = 0, val games: Int = 0, val wins: Int = 0
 )
 
+// Salud: baja si algún stat está crítico (<25) y se recupera si todos están
+// bien (>=50). Nunca baja del 10% por descuido: la mascota no muere.
+private fun healthAfter(current: Int, hunger: Int, happiness: Int, energy: Int, hygiene: Int, steps: Int): Int {
+    val stats = listOf(hunger, happiness, energy, hygiene)
+    val critical = stats.count { it < 25 }
+    val perStep = when {
+        critical >= 2 -> -2
+        critical == 1 -> -1
+        stats.all { it >= 50 } -> 1
+        else -> 0
+    }
+    val next = current + perStep * steps
+    return if (perStep < 0) max(10, next) else next.coerceAtMost(100)
+}
+
 private class PetStore(context: Context) {
     private val p = context.getSharedPreferences("pet", Context.MODE_PRIVATE)
     fun load(): PetState {
         val now = System.currentTimeMillis()
         val last = p.getLong("last", now)
         val minutes = ((now - last) / 60_000L).coerceAtMost(24 * 60)
+        val hunger = max(0, p.getInt("hunger", 80) - (minutes / 30).toInt())
+        val happiness = max(0, p.getInt("happiness", 80) - (minutes / 45).toInt())
+        val energy = max(0, p.getInt("energy", 80) - (minutes / 60).toInt())
+        val hygiene = max(0, p.getInt("hygiene", 80) - (minutes / 40).toInt())
+        // Una hora offline = un paso de salud, igual que el tick en vivo es un minuto.
+        val health = healthAfter(p.getInt("health", 100), hunger, happiness, energy, hygiene, (minutes / 60).toInt())
         return PetState(
-            p.getInt("hunger", 80) - (minutes / 30).toInt(),
-            p.getInt("happiness", 80) - (minutes / 45).toInt(),
-            p.getInt("energy", 80) - (minutes / 60).toInt(),
-            p.getInt("hygiene", 80) - (minutes / 40).toInt(),
-            p.getInt("health", 100), p.getInt("coins", 20), p.getInt("xp", 0), p.getInt("level", 1), p.getInt("food", 2), p.getInt("toys", 0), p.getInt("medicine", 0), p.getInt("games", 0), p.getInt("wins", 0)
-        ).let { it.copy(hunger=max(0,it.hunger), happiness=max(0,it.happiness), energy=max(0,it.energy), hygiene=max(0,it.hygiene)) }
+            hunger, happiness, energy, hygiene,
+            health, p.getInt("coins", 20), p.getInt("xp", 0), p.getInt("level", 1), p.getInt("food", 2), p.getInt("toys", 0), p.getInt("medicine", 0), p.getInt("games", 0), p.getInt("wins", 0)
+        )
     }
     fun save(s: PetState) = p.edit().putInt("hunger",s.hunger).putInt("happiness",s.happiness).putInt("energy",s.energy).putInt("hygiene",s.hygiene).putInt("health",s.health).putInt("coins",s.coins).putInt("xp",s.xp).putInt("level",s.level).putInt("food",s.food).putInt("toys",s.toys).putInt("medicine",s.medicine).putInt("games",s.games).putInt("wins",s.wins).putLong("last",System.currentTimeMillis()).apply()
 }
@@ -79,7 +97,11 @@ private fun TamagotchiApp(store: PetStore) {
     var gameOpen by remember { mutableStateOf(false) }
     var secret by remember { mutableIntStateOf(Random.nextInt(1,4)) }
     fun update(next: PetState, text: String) { var n=next; if(n.xp>=100) n=n.copy(level=n.level+1,xp=n.xp-100); pet=n; store.save(n); message=text }
-    LaunchedEffect(Unit) { while(true){ delay(60_000); update(pet.copy(hunger=max(0,pet.hunger-2), happiness=max(0,pet.happiness-1), energy=max(0,pet.energy-1), hygiene=max(0,pet.hygiene-1)), "Necesito cuidados…") } }
+    LaunchedEffect(Unit) { while(true){ delay(60_000)
+        val hunger=max(0,pet.hunger-2); val happiness=max(0,pet.happiness-1); val energy=max(0,pet.energy-1); val hygiene=max(0,pet.hygiene-1)
+        val health=healthAfter(pet.health, hunger, happiness, energy, hygiene, 1)
+        update(pet.copy(hunger=hunger, happiness=happiness, energy=energy, hygiene=hygiene, health=health), if(health<pet.health) "Me encuentro mal… 🤒" else "Necesito cuidados…")
+    } }
     MaterialTheme {
         Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFFFFF7E8)) {
             Column(Modifier.fillMaxSize().padding(horizontal=12.dp, vertical=10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -106,7 +128,25 @@ private fun TamagotchiApp(store: PetStore) {
                         else message="Estoy cansado..."
                     }
                     Action("🛁","Limpiar"){ update(pet.copy(hygiene=100,happiness=(pet.happiness+5).coerceAtMost(100),health=(pet.health+3).coerceAtMost(100),xp=pet.xp+5),"¡Qué limpio! ✨") }
-                    Action("💤","Dormir"){ update(pet.copy(energy=100,xp=pet.xp+5),"Zzz... 😴") }
+                    Action("💤","Dormir"){ update(pet.copy(energy=100,health=(pet.health+2).coerceAtMost(100),xp=pet.xp+5),"Zzz... 😴") }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.Center) {
+                    Action("🧸","Juguete"){
+                        when {
+                            pet.toys<=0 -> message="No tengo juguetes... 🛒"
+                            pet.energy<10 -> message="Estoy cansado..."
+                            else -> update(pet.copy(toys=pet.toys-1,happiness=(pet.happiness+30).coerceAtMost(100),energy=pet.energy-10,xp=pet.xp+15,games=pet.games+1),"¡Mi juguete favorito! 🧸🎉")
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Action("💊","Medicina"){
+                        when {
+                            pet.medicine<=0 -> message="No tengo medicina... 🛒"
+                            pet.health>=100 -> message="Estoy sano, no la necesito 💪"
+                            else -> update(pet.copy(medicine=pet.medicine-1,health=(pet.health+40).coerceAtMost(100),happiness=(pet.happiness+5).coerceAtMost(100),xp=pet.xp+5),"¡Ya me siento mejor! 💊✨")
+                        }
+                    }
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.Center) {
