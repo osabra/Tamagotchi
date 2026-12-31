@@ -5,6 +5,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,8 +38,21 @@ import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.delay
 import kotlin.math.max
 import kotlin.math.sin
+import kotlin.math.cos
 import kotlin.math.PI
 import kotlin.random.Random
+import io.github.sceneview.SceneView
+import io.github.sceneview.math.Position
+import io.github.sceneview.math.Rotation
+import io.github.sceneview.math.Scale
+import io.github.sceneview.math.Size as Size3D
+import io.github.sceneview.node.CubeNode
+import io.github.sceneview.node.SphereNode
+import io.github.sceneview.rememberEngine
+import io.github.sceneview.rememberMaterialLoader
+import io.github.sceneview.rememberRenderer
+import io.github.sceneview.rememberView
+import com.google.android.filament.View
 
 private data class PetState(
     val hunger: Int = 80, val happiness: Int = 80, val energy: Int = 80, val hygiene: Int = 80,
@@ -190,7 +204,7 @@ private fun TamagotchiApp(store: PetStore) {
 }
 
 @Composable
-private fun PetScene(level: Int, health: Int, sleeping: Boolean) {
+private fun PetScene2D(level: Int, health: Int, sleeping: Boolean) {
     val stage = when {
         level < 3 -> 0
         level < 6 -> 1
@@ -425,6 +439,37 @@ private fun PetScene(level: Int, health: Int, sleeping: Boolean) {
             }
         }
 
+    }
+}
+
+// Escena de la mascota: Muse en 3D (primitivas SceneView) sobre el dibujo
+// 2D anterior, que queda como fallback con el botón 3D/2D de la esquina.
+@Composable
+private fun PetScene(level: Int, health: Int, sleeping: Boolean) {
+    val stage = when {
+        level < 3 -> 0
+        level < 6 -> 1
+        level < 10 -> 2
+        level < 15 -> 3
+        else -> 4
+    }
+    var use3d by remember { mutableStateOf(true) }
+    val transition = rememberInfiniteTransition(label = "pet3d")
+    val breath by transition.animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1600, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "breath3d"
+    )
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(300.dp)
+            .clip(RoundedCornerShape(30.dp))
+    ) {
+        PetScene2D(level, health, sleeping)
+        if (use3d) {
+            Muse3D(stage, sleeping, breath)
+        }
         if (sleeping) {
             Text(
                 "Z z z",
@@ -436,6 +481,226 @@ private fun PetScene(level: Int, health: Int, sleeping: Boolean) {
                     .padding(end = 36.dp, top = 18.dp)
                     .graphicsLayer { alpha = 0.45f + breath * 0.55f; translationY = -breath * 10f }
             )
+        }
+        Text(
+            if (use3d) "3D" else "2D",
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFF4A3B2A),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(12.dp)
+                .background(Color(0xCCFFF7E8), RoundedCornerShape(14.dp))
+                .clickable { use3d = !use3d }
+                .padding(horizontal = 10.dp, vertical = 5.dp)
+        )
+    }
+}
+
+// Muse en 3D compuesta con primitivas (esferas escaladas) en código:
+// cuerpo elipsoide crema, placa de cara aplanada, ojos negros con brillo,
+// mejillas rosadas, sonrisa de esferitas, brazos y pies. Superficie opaca
+// con el color de cielo de la etapa y escenario 3D integrado (suelo,
+// colinas, árboles, sol/luna), sin depender de la transparencia que en el
+// Xiaomi se veía como un rectángulo gris.
+@Composable
+private fun Muse3D(stage: Int, sleeping: Boolean, breath: Float) {
+    val engine = rememberEngine()
+    val materialLoader = rememberMaterialLoader(engine)
+    val sky = when (stage) {
+        0 -> Color(0xFFFFDDA9)
+        1 -> Color(0xFF72D1FF)
+        2 -> Color(0xFFFFC88F)
+        3 -> Color(0xFF61C27D)
+        else -> Color(0xFF7865D0)
+    }
+    val renderer = rememberRenderer(engine).apply {
+        clearOptions.clear = true
+        clearOptions.clearColor = floatArrayOf(sky.red, sky.green, sky.blue, 1f)
+    }
+    val view = rememberView(engine).apply {
+        blendMode = View.BlendMode.OPAQUE
+    }
+    val fur = remember(materialLoader) {
+        materialLoader.createColorInstance(Color(0xFFF0E0C6), metallic = 0f, roughness = 0.95f)
+    }
+    val faceMat = remember(materialLoader) {
+        materialLoader.createColorInstance(Color(0xFFFFF1D8), metallic = 0f, roughness = 0.85f)
+    }
+    val darkMat = remember(materialLoader) {
+        materialLoader.createColorInstance(Color(0xFF17120E), metallic = 0f, roughness = 0.35f)
+    }
+    val whiteMat = remember(materialLoader) {
+        materialLoader.createColorInstance(Color.White, metallic = 0f, roughness = 0.4f)
+    }
+    val cheekMat = remember(materialLoader) {
+        materialLoader.createColorInstance(Color(0xFFF2A18E), metallic = 0f, roughness = 0.9f)
+    }
+    val groundMat = remember(materialLoader, stage) {
+        materialLoader.createColorInstance(
+            when (stage) {
+                0 -> Color(0xFF8F5B46); 1 -> Color(0xFF5FA94F); 2 -> Color(0xFF7D4F3D)
+                3 -> Color(0xFF23573D); else -> Color(0xFF1B315E)
+            }, metallic = 0f, roughness = 1f
+        )
+    }
+    val hillMat = remember(materialLoader, stage) {
+        materialLoader.createColorInstance(
+            when (stage) {
+                0 -> Color(0xFFB56E50); 1 -> Color(0xFF3D8E55); 2 -> Color(0xFF8F5441)
+                3 -> Color(0xFF2D7650); else -> Color(0xFF122A4A)
+            }, metallic = 0f, roughness = 1f
+        )
+    }
+    val trunkMat = remember(materialLoader) {
+        materialLoader.createColorInstance(Color(0xFF765034), metallic = 0f, roughness = 1f)
+    }
+    val sunMat = remember(materialLoader, stage) {
+        materialLoader.createColorInstance(
+            if (stage == 4) Color(0xFFFFF7C6) else Color(0xFFFFF0BE),
+            metallic = 0f, roughness = 0.6f
+        )
+    }
+
+    val s = 0.80f + stage * 0.05f
+    val bob = (breath - 0.5f) * 0.045f
+    fun pos(x: Float, y: Float, z: Float) = Position(x * s, y * s + bob, z * s)
+
+    SceneView(
+        modifier = Modifier.fillMaxSize(),
+        isOpaque = true,
+        engine = engine,
+        renderer = renderer,
+        view = view,
+        cameraManipulator = null
+    ) {
+        // Escenario: suelo, colinas, árboles y sol/luna.
+        CubeNode(
+            size = Size3D(x = 14f, y = 0.1f, z = 9f),
+            materialInstance = groundMat,
+            position = Position(0f, -0.98f, -1f)
+        )
+        for (side in listOf(-1f, 1f)) {
+            SphereNode(
+                radius = 0.55f, stacks = 24, slices = 24,
+                materialInstance = hillMat,
+                position = Position(side * 1.55f, -0.88f, -1.7f),
+                scale = Scale(2.3f, 0.62f, 0.7f)
+            )
+            SphereNode(
+                radius = 0.07f, stacks = 12, slices = 12,
+                materialInstance = trunkMat,
+                position = Position(side * 1.5f, -0.72f, -1.05f),
+                scale = Scale(0.8f, 2.6f, 0.8f)
+            )
+            SphereNode(
+                radius = 0.30f, stacks = 24, slices = 24,
+                materialInstance = hillMat,
+                position = Position(side * 1.5f, -0.32f, -1.05f),
+                scale = Scale(1f, 1.25f, 1f)
+            )
+        }
+        SphereNode(
+            radius = 0.19f, stacks = 24, slices = 24,
+            materialInstance = sunMat,
+            position = Position(1.38f, 0.88f, -2f)
+        )
+        if (stage == 4) {
+            for (p in listOf(-1.5f to 0.95f, -0.9f to 0.65f, 0.2f to 1.05f, 0.85f to 0.6f, -1.75f to 0.4f)) {
+                SphereNode(
+                    radius = 0.022f, stacks = 8, slices = 8,
+                    materialInstance = sunMat,
+                    position = Position(p.first, p.second, -2f)
+                )
+            }
+        }
+
+        // Brazos (elipsoides inclinados, se balancean al respirar).
+        for (side in listOf(-1f, 1f)) {
+            SphereNode(
+                radius = 0.16f * s, stacks = 28, slices = 28,
+                materialInstance = fur,
+                position = pos(side * 0.63f, -0.10f, 0f),
+                rotation = Rotation(z = side * (13f + breath * 6f)),
+                scale = Scale(0.95f, 2.35f, 0.95f)
+            )
+        }
+        // Pies.
+        for (side in listOf(-1f, 1f)) {
+            SphereNode(
+                radius = 0.17f * s, stacks = 24, slices = 24,
+                materialInstance = fur,
+                position = pos(side * 0.27f, -0.84f, 0.07f),
+                scale = Scale(1.15f, 0.55f, 1.3f)
+            )
+        }
+        // Cuerpo: elipsoide crema.
+        SphereNode(
+            radius = 0.62f * s, stacks = 48, slices = 48,
+            materialInstance = fur,
+            position = pos(0f, 0.05f, 0f),
+            scale = Scale(1.05f, 1.25f + breath * 0.02f, 0.82f)
+        )
+        // Placa de cara aplanada.
+        SphereNode(
+            radius = 0.46f * s, stacks = 48, slices = 48,
+            materialInstance = faceMat,
+            position = pos(0f, 0.38f, 0.30f),
+            scale = Scale(1.15f, 0.78f, 0.45f)
+        )
+        // Mejillas rosadas.
+        for (side in listOf(-1f, 1f)) {
+            SphereNode(
+                radius = 0.09f * s, stacks = 20, slices = 20,
+                materialInstance = cheekMat,
+                position = pos(side * 0.33f, 0.29f, 0.45f),
+                scale = Scale(1f, 0.72f, 0.28f)
+            )
+        }
+        // Ojos negros con brillo (aplanados si duerme).
+        for (side in listOf(-1f, 1f)) {
+            if (sleeping) {
+                SphereNode(
+                    radius = 0.055f * s, stacks = 16, slices = 16,
+                    materialInstance = darkMat,
+                    position = pos(side * 0.21f, 0.42f, 0.50f),
+                    scale = Scale(1.7f, 0.28f, 0.4f)
+                )
+            } else {
+                SphereNode(
+                    radius = 0.056f * s, stacks = 24, slices = 24,
+                    materialInstance = darkMat,
+                    position = pos(side * 0.21f, 0.42f, 0.50f),
+                    scale = Scale(1f, 1f, 0.55f)
+                )
+                SphereNode(
+                    radius = 0.018f * s, stacks = 12, slices = 12,
+                    materialInstance = whiteMat,
+                    position = pos(side * 0.21f - 0.018f, 0.445f, 0.535f)
+                )
+            }
+        }
+        // Sonrisa: arco de esferitas (boquita pequeña si duerme).
+        if (sleeping) {
+            SphereNode(
+                radius = 0.022f * s, stacks = 12, slices = 12,
+                materialInstance = darkMat,
+                position = pos(0f, 0.30f, 0.515f),
+                scale = Scale(1f, 1f, 0.4f)
+            )
+        } else {
+            for (i in 0..6) {
+                val angle = PI * (1.12 + i * 0.127)
+                SphereNode(
+                    radius = 0.0135f * s, stacks = 10, slices = 10,
+                    materialInstance = darkMat,
+                    position = pos(
+                        (cos(angle) * 0.078).toFloat(),
+                        0.375f + (sin(angle) * 0.062).toFloat(),
+                        0.515f
+                    )
+                )
+            }
         }
     }
 }
