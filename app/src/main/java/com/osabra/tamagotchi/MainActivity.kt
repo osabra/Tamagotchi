@@ -28,22 +28,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.delay
 import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.PI
 import kotlin.random.Random
-import io.github.sceneview.SceneView
-import io.github.sceneview.SurfaceType
-import io.github.sceneview.math.Position
-import io.github.sceneview.node.ModelNode
-import io.github.sceneview.rememberCameraManipulator
-import io.github.sceneview.rememberEngine
-import io.github.sceneview.rememberModelInstance
-import io.github.sceneview.rememberModelLoader
-import io.github.sceneview.rememberRenderer
-import io.github.sceneview.rememberView
-import com.google.android.filament.View
 
 private data class PetState(
     val hunger: Int = 80, val happiness: Int = 80, val energy: Int = 80, val hygiene: Int = 80,
@@ -108,7 +103,7 @@ private fun TamagotchiApp(store: PetStore) {
                 Text("🐾  Mi Mascota  🐾", fontSize=28.sp, fontWeight=FontWeight.Bold, color=Color(0xFF15131A))
                 Text("Nivel " + pet.level + "   🪙 " + pet.coins, fontSize=20.sp, fontWeight=FontWeight.Medium)
                 Spacer(Modifier.height(10.dp))
-                PetScene(pet.level, pet.health)
+                PetScene(pet.level, pet.health, message.startsWith("Zzz"))
                 Text(message, fontSize=18.sp, fontWeight=FontWeight.Bold)
                 Text("❤️ Salud " + pet.health + "%", fontSize=15.sp)
                 Spacer(Modifier.height(12.dp))
@@ -195,7 +190,7 @@ private fun TamagotchiApp(store: PetStore) {
 }
 
 @Composable
-private fun PetScene(level: Int, health: Int) {
+private fun PetScene(level: Int, health: Int, sleeping: Boolean) {
     val stage = when {
         level < 3 -> 0
         level < 6 -> 1
@@ -203,6 +198,14 @@ private fun PetScene(level: Int, health: Int) {
         level < 15 -> 3
         else -> 4
     }
+
+    // Respiración/balanceo suave de la mascota.
+    val transition = rememberInfiniteTransition(label = "pet")
+    val breath by transition.animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1600, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "breath"
+    )
 
     Box(
         modifier = Modifier
@@ -279,54 +282,160 @@ private fun PetScene(level: Int, health: Int) {
                     }
                 }
             }
-        }
 
-        // SceneView 4.x: keep the 3D scene deliberately minimal so the build
-        // is compatible with the stable API of 4.0.2. The GLB's embedded
-        // animations are played automatically by ModelNode.
-        val engine = rememberEngine()
-        val modelLoader = rememberModelLoader(engine)
-        val renderer = rememberRenderer(engine).apply {
-            clearOptions.clear = true
-            clearOptions.clearColor = floatArrayOf(0f, 0f, 0f, 0f)
-        }
-        val view = rememberView(engine).apply {
-            blendMode = View.BlendMode.TRANSLUCENT
-        }
-        val modelInstance = rememberModelInstance(modelLoader, "models/conejitos_pixar.glb")
-        val visibleRange = when {
-            level <= 1 -> 0 until 20
-            level == 2 -> 20 until 40
-            level == 3 -> 40 until 60
-            else -> 60 until 80
-        }
+            // Mascota Muse dibujada en 2D: peluche redondeado color crema,
+            // cara lisa crema, ojos negros redondos, sonrisa pequeña y
+            // mejillas rosadas. Sustituye a la escena 3D (SceneView/GLB),
+            // que en el móvil se veía como un rectángulo gris sin animal.
+            // Crece un poco con la etapa y respira/balancea suavemente.
+            val grow = 0.80f + stage * 0.05f
+            val petH = h * 0.86f * grow
+            val petW = petH * 0.84f
+            val cx = w / 2f
+            val groundY = h * 0.94f
+            val bob = (breath - 0.5f) * h * 0.012f
+            val topY = groundY - petH + bob
 
-        SceneView(
-            modifier = Modifier.fillMaxSize(),
-            surfaceType = SurfaceType.TextureSurface,
-            isOpaque = false,
-            engine = engine,
-            modelLoader = modelLoader,
-            renderer = renderer,
-            view = view,
-            cameraManipulator = null
-        ) {
-            modelInstance?.let { instance ->
-                ModelNode(
-                    modelInstance = instance,
-                    scaleToUnits = 2.0f,
-                    centerOrigin = Position(x = 0f, y = 0f, z = 0f),
-                    position = Position(x = 0f, y = 0.0f, z = 0f),
-                    autoAnimate = true,
-                    animationLoop = true,
-                    animationSpeed = 1.0f,
-                    apply = {
-                        renderableNodes.forEachIndexed { index, node ->
-                            node.isVisible = index in visibleRange
-                        }
-                    }
+            // Sombra en el suelo.
+            drawOval(
+                color = Color(0x33000000),
+                topLeft = Offset(cx - petW * 0.38f, groundY - petH * 0.035f),
+                size = Size(petW * 0.76f, petH * 0.07f)
+            )
+
+            rotate(degrees = (breath - 0.5f) * 1.6f, pivot = Offset(cx, groundY)) {
+                val fur = Brush.verticalGradient(
+                    listOf(Color(0xFFF3E7D3), Color(0xFFE7D3B8), Color(0xFFDEC39E)),
+                    startY = topY, endY = groundY
                 )
+                val furDark = Color(0xFFD9BE97)
+
+                // Brazos: cápsulas inclinadas a los lados del cuerpo.
+                for (side in listOf(-1f, 1f)) {
+                    rotate(degrees = side * 14f, pivot = Offset(cx + side * petW * 0.40f, topY + petH * 0.48f)) {
+                        drawRoundRect(
+                            brush = fur,
+                            topLeft = Offset(cx + side * petW * 0.40f - petW * 0.085f, topY + petH * 0.44f),
+                            size = Size(petW * 0.17f, petH * 0.42f),
+                            cornerRadius = CornerRadius(petW * 0.085f, petW * 0.085f)
+                        )
+                    }
+                }
+                // Pies.
+                for (side in listOf(-1f, 1f)) {
+                    drawRoundRect(
+                        brush = fur,
+                        topLeft = Offset(cx + side * petW * 0.20f - petW * 0.13f, groundY - petH * 0.10f + bob),
+                        size = Size(petW * 0.26f, petH * 0.10f),
+                        cornerRadius = CornerRadius(petW * 0.07f, petW * 0.07f)
+                    )
+                }
+                // Cuerpo redondeado (una sola forma de peluche).
+                val body = Path().apply {
+                    moveTo(cx, topY)
+                    cubicTo(cx + petW * 0.34f, topY, cx + petW * 0.46f, topY + petH * 0.18f, cx + petW * 0.47f, topY + petH * 0.45f)
+                    cubicTo(cx + petW * 0.48f, topY + petH * 0.72f, cx + petW * 0.42f, groundY + bob - petH * 0.06f, cx + petW * 0.24f, groundY + bob - petH * 0.045f)
+                    lineTo(cx - petW * 0.24f, groundY + bob - petH * 0.045f)
+                    cubicTo(cx - petW * 0.42f, groundY + bob - petH * 0.06f, cx - petW * 0.48f, topY + petH * 0.72f, cx - petW * 0.47f, topY + petH * 0.45f)
+                    cubicTo(cx - petW * 0.46f, topY + petH * 0.18f, cx - petW * 0.34f, topY, cx, topY)
+                    close()
+                }
+                drawPath(body, brush = fur)
+                // Textura de pelo: trazos cortos deterministas dentro del cuerpo.
+                clipPath(body) {
+                    val rnd = Random(42)
+                    repeat(260) {
+                        val x = cx + (rnd.nextFloat() - 0.5f) * petW * 0.92f
+                        val y = topY + rnd.nextFloat() * petH
+                        val len = petH * (0.012f + rnd.nextFloat() * 0.02f)
+                        drawLine(
+                            color = if (rnd.nextBoolean()) Color(0x2ED9BE97) else Color(0x2EFFF6E6),
+                            start = Offset(x, y),
+                            end = Offset(x + (rnd.nextFloat() - 0.5f) * len, y + len),
+                            strokeWidth = petW * 0.006f,
+                            cap = StrokeCap.Round
+                        )
+                    }
+                    // Sombra suave en los laterales para dar volumen.
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            listOf(Color(0x1F8A6D45), Color(0x00000000), Color(0x00000000), Color(0x1F8A6D45)),
+                            startX = cx - petW * 0.5f, endX = cx + petW * 0.5f
+                        ),
+                        topLeft = Offset(cx - petW * 0.5f, topY),
+                        size = Size(petW, petH)
+                    )
+                }
+                drawPath(body, color = furDark, style = Stroke(width = petW * 0.008f))
+
+                // Cara lisa crema.
+                val faceW = petW * 0.68f
+                val faceH = petH * 0.34f
+                val faceTop = topY + petH * 0.075f
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        listOf(Color(0xFFFFF3DC), Color(0xFFFBE8C8)),
+                        startY = faceTop, endY = faceTop + faceH
+                    ),
+                    topLeft = Offset(cx - faceW / 2f, faceTop),
+                    size = Size(faceW, faceH),
+                    cornerRadius = CornerRadius(faceW * 0.42f, faceH * 0.48f)
+                )
+                // Mejillas rosadas.
+                for (side in listOf(-1f, 1f)) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            listOf(Color(0x66F5A08C), Color(0x00F5A08C)),
+                            center = Offset(cx + side * faceW * 0.31f, faceTop + faceH * 0.62f),
+                            radius = faceW * 0.16f
+                        ),
+                        radius = faceW * 0.16f,
+                        center = Offset(cx + side * faceW * 0.31f, faceTop + faceH * 0.62f)
+                    )
+                }
+                // Ojos negros redondos con brillo (cerrados si duerme).
+                val eyeY = faceTop + faceH * 0.46f
+                for (side in listOf(-1f, 1f)) {
+                    val ex = cx + side * faceW * 0.21f
+                    if (sleeping) {
+                        drawArc(
+                            color = Color(0xFF2B2118),
+                            startAngle = 15f, sweepAngle = 150f, useCenter = false,
+                            topLeft = Offset(ex - faceW * 0.055f, eyeY - faceW * 0.045f),
+                            size = Size(faceW * 0.11f, faceW * 0.09f),
+                            style = Stroke(width = faceW * 0.016f, cap = StrokeCap.Round)
+                        )
+                    } else {
+                        drawCircle(Color(0xFF17120E), faceW * 0.052f, Offset(ex, eyeY))
+                        drawCircle(Color.White, faceW * 0.017f, Offset(ex - faceW * 0.017f, eyeY - faceW * 0.019f))
+                    }
+                }
+                // Sonrisa pequeña curvada (o boquita dormida).
+                if (sleeping) {
+                    drawCircle(Color(0xFF2B2118), faceW * 0.018f, Offset(cx, faceTop + faceH * 0.68f), style = Stroke(width = faceW * 0.013f))
+                } else {
+                    drawArc(
+                        color = Color(0xFF2B2118),
+                        startAngle = 25f, sweepAngle = 130f, useCenter = false,
+                        topLeft = Offset(cx - faceW * 0.085f, faceTop + faceH * 0.50f),
+                        size = Size(faceW * 0.17f, faceW * 0.13f),
+                        style = Stroke(width = faceW * 0.016f, cap = StrokeCap.Round)
+                    )
+                }
             }
+        }
+
+        if (sleeping) {
+            Text(
+                "Z z z",
+                fontSize = 26.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF4A3B2A),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 36.dp, top = 18.dp)
+                    .graphicsLayer { alpha = 0.45f + breath * 0.55f; translationY = -breath * 10f }
+            )
         }
     }
 }
