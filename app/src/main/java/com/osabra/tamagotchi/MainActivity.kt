@@ -562,8 +562,13 @@ private fun Muse3D(stage: Int, sleeping: Boolean, breath: Float) {
         )
     }
 
-    val s = 0.80f + stage * 0.05f
-    val bob = (breath - 0.5f) * 0.045f
+    // Zoom global de la escena: con la cámara por defecto Muse salía en
+    // primerísimo plano (solo la panza). Al escalar mascota y escenario
+    // por 0,42 se ve entera y centrada, con margen y escenario alrededor,
+    // también en la etapa máxima (s crece con el nivel).
+    val zoom = 0.42f
+    val s = (0.80f + stage * 0.05f) * zoom
+    val bob = (breath - 0.5f) * 0.045f * zoom
     fun pos(x: Float, y: Float, z: Float) = Position(x * s, y * s + bob, z * s)
 
     SceneView(
@@ -576,41 +581,41 @@ private fun Muse3D(stage: Int, sleeping: Boolean, breath: Float) {
     ) {
         // Escenario: suelo, colinas, árboles y sol/luna.
         CubeNode(
-            size = Size3D(x = 14f, y = 0.1f, z = 9f),
+            size = Size3D(x = 14f, y = 0.1f * zoom, z = 9f),
             materialInstance = groundMat,
-            position = Position(0f, -0.98f, -1f)
+            position = Position(0f, -0.98f * zoom, -1f)
         )
         for (side in listOf(-1f, 1f)) {
             SphereNode(
-                radius = 0.55f, stacks = 24, slices = 24,
+                radius = 0.55f * zoom, stacks = 24, slices = 24,
                 materialInstance = hillMat,
-                position = Position(side * 1.55f, -0.88f, -1.7f),
+                position = Position(side * 1.55f * zoom, -0.88f * zoom, -1.7f * zoom),
                 scale = Scale(2.3f, 0.62f, 0.7f)
             )
             SphereNode(
-                radius = 0.07f, stacks = 12, slices = 12,
+                radius = 0.07f * zoom, stacks = 12, slices = 12,
                 materialInstance = trunkMat,
-                position = Position(side * 1.5f, -0.72f, -1.05f),
+                position = Position(side * 1.5f * zoom, -0.72f * zoom, -1.05f * zoom),
                 scale = Scale(0.8f, 2.6f, 0.8f)
             )
             SphereNode(
-                radius = 0.30f, stacks = 24, slices = 24,
+                radius = 0.30f * zoom, stacks = 24, slices = 24,
                 materialInstance = hillMat,
-                position = Position(side * 1.5f, -0.32f, -1.05f),
+                position = Position(side * 1.5f * zoom, -0.32f * zoom, -1.05f * zoom),
                 scale = Scale(1f, 1.25f, 1f)
             )
         }
         SphereNode(
-            radius = 0.19f, stacks = 24, slices = 24,
+            radius = 0.19f * zoom, stacks = 24, slices = 24,
             materialInstance = sunMat,
-            position = Position(1.38f, 0.88f, -2f)
+            position = Position(1.38f * zoom, 0.88f * zoom, -2f * zoom)
         )
         if (stage == 4) {
             for (p in listOf(-1.5f to 0.95f, -0.9f to 0.65f, 0.2f to 1.05f, 0.85f to 0.6f, -1.75f to 0.4f)) {
                 SphereNode(
-                    radius = 0.022f, stacks = 8, slices = 8,
+                    radius = 0.022f * zoom, stacks = 8, slices = 8,
                     materialInstance = sunMat,
-                    position = Position(p.first, p.second, -2f)
+                    position = Position(p.first * zoom, p.second * zoom, -2f * zoom)
                 )
             }
         }
